@@ -92,16 +92,22 @@ export function compose(card:Card,shape:number,long:number,photo:boolean,gif=fal
  const full=Math.min(w*.94,h*1.37)
  // Supersample the largest placement, independent of viewport DPR.
  const extent=(photo||gif)&&hasNote?side?w*.651:shape===1?w*.931:w*.85:full
- const factor=realtime?1:photo||gif?2:1.32
+ // Give High real-time capture more subpixel coverage, bounded to about
+ // 2.2 MP for the scene. Standard keeps its native sampling budget.
+ const factor=realtime?(Math.min(w,h)>=1080?1.2:1):photo||gif?2:1.32
  source.width=Math.max(Math.ceil(extent),Math.min(3840,Math.ceil(extent*factor)))
  const aspect=side?1.44:1.16
  source.height=Math.ceil(source.width/aspect)
- const model=scene(source,card,photo?'print':'film',()=>false,()=>{})
+ const model=scene(source,card,photo?'print':'film',()=>false,()=>{},realtime)
  if(!('frame' in model)||typeof model.frame!=='function'){model.dispose();throw Error('The 3D renderer is unavailable.')}
  const render=model.frame
  const canvas=c.canvas
  c.imageSmoothingQuality='high'
- return {canvas,dispose:()=>{model.dispose();for(const el of [paper,note,canvas])el.width=el.height=1},draw(t:number,loop=false){
+ function metrics(){
+   const gl=source.getContext('webgl2')
+   return `canvas=${w}x${h} scene=${gl.drawingBufferWidth}x${gl.drawingBufferHeight} maxPlacement=${Math.ceil(extent)}x${Math.ceil(extent/aspect)} MSAA=${gl.getParameter(gl.SAMPLES)} smoothing=${c.imageSmoothingQuality||'default'}`
+ }
+ return {canvas,metrics,dispose:()=>{model.dispose();for(const el of [paper,note,canvas])el.width=el.height=1},draw(t:number,loop=false){
    const finish=!hasNote?0:photo||loop?1:ease((t-15.25)/2.55)
    const drift=photo||loop?0:ease((t-12.5)/3.7)
    const push=photo||loop?0:.353*drift*(1-ease((t-15.68)/1.87))

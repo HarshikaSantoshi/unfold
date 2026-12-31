@@ -3,10 +3,37 @@ const seconds=(n:number)=>Number.isFinite(n)?n.toFixed(2):String(n)
 const inWindow=(n:number)=>n>=21.25&&n<=23.5
 const end=(ranges:TimeRanges)=>ranges.length?ranges.end(ranges.length-1):0
 
-// Read only box headers. Fragmented recordings can lack an initial movie
+// Optional sample counts for fragmented MP4. Never infer frame rate from
+// draw calls. Unknown layouts leave the count unavailable, not a failed check.
+function videoSamples(){
+ let id=0,count=0,valid=true
+ function scan(view:DataView,from:number,to:number,track=0){
+   for(let p=from;p+8<=to;){
+     const n=view.getUint32(p),k=view.getUint32(p+4)
+     if(n<8||n>to-p){valid=false;return}
+     if(k===0x7472616b||k===0x74726166||k===0x6d646961){ // trak, traf, mdia
+       scan(view,p+8,p+n,track)
+     }else if(k===0x746b6864)track=view.getUint32(p+(view.getUint8(p+8)?28:20)) // tkhd
+     else if(k===0x68646c72&&view.getUint32(p+16)===0x76696465)id=track // hdlr vide
+     else if(k===0x74666864)track=view.getUint32(p+12) // tfhd
+     else if(k===0x7472756e&&id&&track===id)count+=view.getUint32(p+12) // trun
+     p+=n
+   }
+ }
+ return {
+   async read(data:Blob,header:number){
+     if(!valid||data.size>131072){valid=false;return}
+     try{scan(new DataView(await data.arrayBuffer()),header,data.size)}catch{valid=false}
+   },
+   count:()=>valid?count:0
+ }
+}
+
+// Read only box headers and bounded metadata. Fragmented recordings can lack an initial movie
 // duration. The presence of moof boxes alone never proves playability.
 export async function inspectMovie(blob:Blob,trace:string[],signal:AbortSignal){
  if(blob.type!=='video/mp4')return
+ const samples=videoSamples()
  let offset=0,fragments=0,media=0,movie=false
  for(let i=0;i<256&&offset<blob.size;i++){
    signal.throwIfAborted()
@@ -16,6 +43,8 @@ export async function inspectMovie(blob:Blob,trace:string[],signal:AbortSignal){
    if(size===1&&header.byteLength<16)throw Error('Truncated large MP4 header.')
    const length=size===1?Number(header.getBigUint64(8)):size||blob.size-offset
    if(length<(size===1?16:8)||offset+length>blob.size)throw Error('Invalid MP4 box length.')
+   if(type===0x6d6f6f76||type===0x6d6f6f66)
+     await samples.read(blob.slice(offset,offset+length),size===1?16:8)
    if(type===0x6d6f6f76)movie=true // moov
    if(type===0x6d6f6f66)fragments++ // moof
    if(type===0x6d646174)media+=length-(size===1?16:8) // mdat
@@ -23,10 +52,11 @@ export async function inspectMovie(blob:Blob,trace:string[],signal:AbortSignal){
  }
  trace.push(`moov=${movie} moof=${fragments} mdat=${media}B`+(offset<blob.size?' (partial scan)':''))
  if(offset===blob.size&&(!movie||!media))throw Error('Missing MP4 metadata or media payload.')
+ return offset===blob.size?samples.count():0
 }
 
 export function checkRecording(video:HTMLVideoElement,url:string,w:number,h:number,
- signal:AbortSignal,trace:string[],manual=false){
+ signal:AbortSignal,trace:string[],manual=false,bytes=0,frames=0){
  const start=performance.now()
  const limit=manual?45000:12000
  video.preload='auto';video.muted=!manual;video.playsInline=true
@@ -49,7 +79,11 @@ export function checkRecording(video:HTMLVideoElement,url:string,w:number,h:numb
      if(reason){
        trace.push(`${phase} ${elapsed()}ms ${state()}\nFAIL ${reason}`)
        reject(Error(reason))
-     }else resolve()
+     }else{
+       const duration=inWindow(video.duration)?video.duration:manual?video.currentTime:end(video.seekable)
+       trace.push(`decoded=${w}x${h} duration=${duration.toFixed(3)}s file=${(bytes*8/duration/1e6).toFixed(2)}Mbps (total) samples=${frames||'?'} fps=${frames?(frames/duration).toFixed(2):'?'}`)
+       resolve()
+     }
    }
    let logged=0
    function inspect(e?:Event){

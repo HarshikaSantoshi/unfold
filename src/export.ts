@@ -30,11 +30,12 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
      <p id="verify-label">Checking the recording</p>
      <video playsinline muted disablepictureinpicture aria-labelledby="verify-label"></video>
      <button id="try-preview" hidden>Play diagnostic preview</button>
-     <div id="diagnostics" hidden>
+   </div>
+   <details id="diagnostics" hidden>
+     <summary>Recording diagnostics</summary>
        <textarea readonly rows="5" aria-label="Recording diagnostics"></textarea>
        <button id="copy-report">Copy diagnostics</button>
-     </div>
-   </div>
+   </details>
    <button id="generate" class="primary">Create photo</button>
    <button id="cancel-export" hidden>Cancel export</button>
    <div id="result" hidden>
@@ -58,7 +59,7 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
  const action=el('#generate'),cancel=el('#cancel-export'),progress=el<HTMLProgressElement>('progress')
  const download=el<HTMLAnchorElement>('#download'),send=el('#send'),help=el('#link-help')
  const verification=el('#verification'),preview=el<HTMLVideoElement>('video'),retry=el('#try-preview')
- const diagnostics=el('#diagnostics'),reportText=el<HTMLTextAreaElement>('textarea'),copy=el('#copy-report')
+ const diagnostics=el<HTMLDetailsElement>('#diagnostics'),reportText=el<HTMLTextAreaElement>('textarea'),copy=el('#copy-report')
  copy.onclick=async()=>{
    try{await navigator.clipboard.writeText(reportText.value);copy.textContent='Copied'}
    catch{reportText.focus();reportText.select();copy.textContent='Select and copy above'}
@@ -127,8 +128,13 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
  cancel.onclick=()=>task?.abort()
  window.addEventListener('hashchange',close,{signal:life.signal})
  dialog.onclose=()=>{life.abort();task?.abort();clear();dialog.remove();resume()}
- function offer(blob:Blob){
+ function offer(blob:Blob,trace:string[]=[]){
    clear()
+   if(trace.length){
+     diagnostics.open=false
+     diagnostics.hidden=false
+     reportText.value='Unfold · recording check 3\n'+trace.join('\n')
+   }
    const ext=blob.type.split('/')[1]
    const name='Unfold-'+editions[card.design].replaceAll(' ','-')+'.'+ext
    const summary=ext.toUpperCase()+' · '+(blob.size/1e6).toFixed(2)+' MB'
@@ -173,9 +179,10 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
    let recording:Blob
    function diagnostic(){
      verification.hidden=diagnostics.hidden=false
+     diagnostics.open=true
      preview.hidden=retry.hidden=!recording
      copy.textContent='Copy diagnostics'
-     reportText.value='Unfold · recording check 2\n'+trace.join('\n')
+     reportText.value='Unfold · recording check 3\n'+trace.join('\n')
      reportText.scrollTop=reportText.scrollHeight
      el('#verify-label').textContent=recording?'Unverified recording · Play once from start to finish to check it.':'Recording unavailable'
      status.textContent='Recording check failed. Copy the diagnostics for review.'
@@ -213,10 +220,11 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
      }else if(movie){
        const mime=withMusic?formats(true).find(m=>container(m)===container(video)):video
        output.draw(0)
+       trace.push(output.metrics())
        blob=await record(output.canvas,mime,audio,signal,report,output.draw,bitrate,trace)
        output.dispose();output=undefined
        status.textContent='Checking playback…'
-       await inspectMovie(blob,trace,signal)
+       const frames=await inspectMovie(blob,trace,signal)
        signal.throwIfAborted()
        recording=blob
        url=URL.createObjectURL(blob)
@@ -230,9 +238,9 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
          status.textContent='Checking uninterrupted playback…'
          el('#verify-label').textContent='Diagnostic preview · Unverified'
          try{
-           await checkRecording(preview,url,w,h,signal,trace,true)
+           await checkRecording(preview,url,w,h,signal,trace,true,blob.size,frames)
            signal.throwIfAborted()
-           offer(recording)
+           offer(recording,trace)
          }catch{
            preview.pause()
            if(signal.aborted){clear();status.textContent='Export canceled.'}
@@ -241,10 +249,10 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
            cancel.hidden=true;busy=panel.disabled=action.hidden=false
          }
        }
-       await checkRecording(preview,url,w,h,signal,trace)
+       await checkRecording(preview,url,w,h,signal,trace,false,blob.size,frames)
      }else blob=await animated(output,signal,report)
      signal.throwIfAborted()
-     offer(blob)
+     offer(blob,trace)
    }catch(error){
      if(signal.aborted)clear()
      if(trace.length&&!signal.aborted){

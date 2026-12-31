@@ -55,6 +55,13 @@ for(const arg of (process.argv.length>2?process.argv.slice(2):['70png','71png','
    const ready=await p.textContent('#export-status')
    assert.match(ready,/Ready/)
    const elapsed=Date.now()-start
+   if(format==='video'&&await p.isChecked('#compat')){
+     const report=await p.inputValue('#diagnostics textarea')
+     assert.match(report,/openingMaxGap=.*ms/)
+     assert.ok(report.includes('decoded='+expected.join('x')))
+     assert.doesNotMatch(report,/Asha|Maya|Wishing you/)
+     console.log(report)
+   }
    if(process.env.SHARE_TEST){
      await click('#send')
      assert.match(await p.textContent('#export-status'),/Ready/)

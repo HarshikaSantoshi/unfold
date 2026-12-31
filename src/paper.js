@@ -119,6 +119,10 @@ export function envelope(c,card,gold,flap,slide,crack,drawCard){
      star(c,s*351,160,7,gold)
    }
  }
+ seal(c,crack)
+ c.restore()
+}
+export function seal(c,crack){
  if(crack<1)for(const side of crack===0?[0]:[-1,1]){
   c.save();c.globalAlpha=1-crack
   c.translate(side*crack*76,33+crack*47)
@@ -133,5 +137,4 @@ export function envelope(c,card,gold,flap,slide,crack,drawCard){
   c.font='italic 58px Georgia';c.fillStyle='#ffe3a0';c.fillText('U',-2,18)
   c.restore()
  }
- c.restore()
 }

@@ -24,6 +24,22 @@ export async function record(canvas:HTMLCanvasElement,mime:string,audio:AudioCon
  try{
    if(audio&&audio.state!=='running')throw Error('Music could not start. Try recording without music.')
    trace.push(`request=${mime} ${canvas.width}x${canvas.height} music=${!!audio}`)
+   if(draw){
+     const [track]=stream.getVideoTracks()
+     const settings=track.getSettings()
+     trace.push(`track=${settings.width||'?'}x${settings.height||'?'} fps=${settings.frameRate||'?'} requested=30fps ${bitrate}bps`)
+     // Paint the complete sealed frame through the capture stream before
+     // asking the encoder to start. No animation time elapses during warmup.
+     for(let i=0;i<2;i++){
+       signal.throwIfAborted()
+       if(document.hidden)throw Error('Keep this tab visible while recording.')
+       draw(0)
+       await new Promise<void>(resolve=>{
+         const timer=setTimeout(resolve,120)
+         requestAnimationFrame(()=>{clearTimeout(timer);resolve()})
+       })
+     }
+   }
    recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:bitrate})
    await new Promise<void>((resolve,reject)=>{
      let tick=0
@@ -45,42 +61,52 @@ export async function record(canvas:HTMLCanvasElement,mime:string,audio:AudioCon
      recorder.onstop=()=>{trace.push('stop '+recorder.mimeType);cleanup();resolve()}
      signal.throwIfAborted()
      let started=0
-     recorder.onstart=()=>{trace.push('start');started=performance.now()}
+     const request=performance.now()
+     recorder.onstart=()=>{started=performance.now();trace.push(`start +${Math.round(started-request)}ms recorder=${recorder.videoBitsPerSecond||'?'}bps`)}
      recorder.start()
      signal.addEventListener('abort',cancel)
      document.addEventListener('visibilitychange',hidden)
-     const request=performance.now()
-     let start=0,audioStart=0,last=0
+     let start=0,audioStart=0,last=0,previous=0,hold=0,maxGap=0,submitted=0
      let frameNumber=0
      function frame(){
        try{
          const now=performance.now()
          // Keep submitting the sealed envelope while the hardware starts.
          // Start the music and the 22-second timeline together once ready.
-         if(draw&&!started){
+         if(draw&&(!started||now-request<80)){
            if(now-request>4500)throw Error('Recorder did not start. Try PNG or a desktop browser.')
-           draw(Math.min(.045,(now-request)/10000));tick=window.setTimeout(frame,50);return
+           draw(0);tick=window.setTimeout(frame,33);return
          }
          if(!start){
-           start=now;audioStart=audio?.currentTime||0
+           previous=start=now;audioStart=audio?.currentTime||0
+           trace.push(`timeline zero +${Math.round(start-request)}ms`)
            if(audio&&draw)bells(audio,dest)
          }
-         const t=(now-start)/1000
-         if(draw&&(t-last>1.25||audio&&(audio.state!=='running'||Math.abs(audio.currentTime-audioStart-t)>.65)))
+         const gap=now-previous,wall=(now-start)/1000
+         previous=now
+         // Don't jump over the seal or flap after a slow first paint.
+         // Retain the offset for the whole movie rather than racing to catch up.
+         if(draw&&last<3.58){
+           maxGap=Math.max(maxGap,gap)
+           if(gap>90)hold=Math.min(250,hold+gap-90)
+         }
+         const t=wall-hold/1000
+         if(draw&&(gap>1250||audio&&(audio.state!=='running'||Math.abs(audio.currentTime-audioStart-t)>.65)))
            throw Error('Recording stalled. Keep this tab active or try Standard quality.')
          last=t
          // Hardware initialization can take longer than a probe on a cold tab.
          if(draw?t>=duration:(started&&performance.now()-started>=duration*1000)||t>=2.6){
            if(draw)draw(duration)
+           if(draw)trace.push(`submitted=${submitted} wall=${wall.toFixed(3)}s openingMaxGap=${Math.round(maxGap)}ms held=${Math.round(hold)}ms`)
            trace.push('stop requested '+t.toFixed(2)+'s');recorder.stop();return
          }
-         if(draw)draw(t)
+         if(draw){draw(t);submitted++}
          else {
            const c=canvas.getContext('2d')
            c.fillStyle=frameNumber%2?'#974234':'#ac9356'
            c.fillRect(0,0,canvas.width,canvas.height)
          }
-         frameNumber=Math.max(frameNumber+1,Math.ceil(t*30))
+         frameNumber=Math.max(frameNumber+1,Math.ceil(wall*30))
          progress(t/duration)
          tick=window.setTimeout(frame,Math.max(1,start+frameNumber*1000/30-performance.now()))
        }catch(e){fail(e)}

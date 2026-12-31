@@ -8,7 +8,7 @@ import {architecture} from './architecture'
 import {garden} from './garden'
 import {material,mesh,texture,release} from './model'
 import {salute,river} from './salute'
-import {paper,envelope} from './paper.js'
+import {paper,envelope,seal} from './paper.js'
 import {cue} from './sound.js'
 import {ease,surface} from './art.js'
 import {sample,floral,lightPaper} from './card.js'
@@ -19,7 +19,7 @@ const clamp=T.MathUtils.clamp,mix=T.MathUtils.lerp
 const finish=12.5
 type Stage='open'|'sealed'|'opening'
 
-export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,sound:()=>boolean,onStage:(value:Stage)=>void){
+export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,sound:()=>boolean,onStage:(value:Stage)=>void,realtime=false){
  const output=mode==='print'||mode==='film'
  let renderer=output?null:shared
  if(!renderer){
@@ -100,6 +100,7 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
    letter.className='mail-layer'
    canvas.after(letter)
  }
+ let stationery:HTMLCanvasElement
  const ctx=letter?.getContext('2d')
  let width=0,height=0,ratio=1,cap=1
  let stage:Stage=recipient?'sealed':'open',elapsed=0,raf=0,start=performance.now()
@@ -137,11 +138,28 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
      const s=letter.width/width*unit,slide=ease((t-1.54)/2.04)
      ctx.resetTransform();ctx.clearRect(0,0,letter.width,letter.height)
      ctx.setTransform(s,0,0,s,letter.width/2,letter.height/2)
-     envelope(ctx,card,gold,ease((t-.32)/1.41),slide,ease(t/.57),()=>{
+     const flap=ease((t-.32)/1.41)
+     const drawCard=()=>{
        ctx.save();ctx.shadowBlur=24*s;ctx.shadowOffsetY=11*s;ctx.shadowColor='#0007'
        ctx.drawImage(images[2],-376,-150-44*Math.sin(Math.PI*slide),752,300)
        ctx.restore()
-     })
+     }
+     if(realtime&&!flap){
+       // The grain, lettering and flap stay fixed until the seal parts.
+       // Cache this layer once, at the same backing resolution.
+       if(!stationery){
+         envelope(ctx,card,gold,0,0,1,drawCard)
+         const base=surface(letter.width,letter.height)
+         base.drawImage(letter,0,0)
+         stationery=base.canvas
+       }else{
+         ctx.save();ctx.resetTransform();ctx.drawImage(stationery,0,0);ctx.restore()
+       }
+       seal(ctx,ease(t/.57))
+     }else{
+       if(stationery){stationery.width=stationery.height=1;stationery=null}
+       envelope(ctx,card,gold,flap,slide,ease(t/.57),drawCard)
+     }
      record(stamp,0,0);return
    }
    if(output&&!warm&&letter.width>1)letter.width=letter.height=1
@@ -387,7 +405,7 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
    renderer.renderLists.dispose()
    if(output){
      renderer.dispose();renderer.forceContextLoss()
-     for(const el of [canvas,letter,...images])el.width=el.height=1
+     for(const el of [canvas,letter,stationery,...images])if(el)el.width=el.height=1
    }
  }}
 }
