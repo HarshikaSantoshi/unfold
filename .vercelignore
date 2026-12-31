@@ -1,0 +1,15 @@
+.git/
+.qa/
+.vercel/
+node_modules/
+dist/
+accepted/
+review/
+v[0-9]*/
+tests/
+*.md
+*.log
+*.zip
+.env*
+*.key
+*.pem

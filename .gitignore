@@ -1,0 +1,22 @@
+# Publish only application sources, reproducible checks and release metadata.
+/*
+!/.gitignore
+!/.vercelignore
+!/package.json
+!/package-lock.json
+!/index.html
+!/build.mjs
+!/tsconfig.json
+!/vercel.json
+!/README.md
+!/src/
+!/tests/
+!/public/
+public/*
+!public/unfold.jpg
+**/.env*
+**/*.log
+**/*.pem
+**/*.key
+**/node_modules/
+**/.DS_Store

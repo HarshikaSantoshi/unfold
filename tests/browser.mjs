@@ -1,0 +1,180 @@
+﻿import {chromium} from 'playwright-core'
+import {strict as assert} from 'node:assert'
+import {mkdirSync} from 'node:fs'
+import {decode,sample,subtitle} from '../src/card.js'
+
+const {greeting,...legacy}=sample
+assert.deepEqual(decode('#card='+encodeURIComponent(JSON.stringify(legacy))),sample)
+for(const value of [null,{},{...sample,greeting:'x'.repeat(65)},{...sample,design:8}, {...sample,v:2},{...sample,to:'a'.repeat(41)},{...sample,occasion:10},{...sample,design:-1},{...sample,palette:'0'}]){
+  assert.equal(decode('#card='+encodeURIComponent(JSON.stringify(value))),null)
+}
+mkdirSync('.qa',{recursive:true})
+const url=new URL('../dist/index.html',import.meta.url).href
+const browser=await chromium.launch({
+  ...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{channel:'chrome'}),
+  args:['--enable-unsafe-swiftshader','--in-process-gpu']
+})
+const errors=[]
+try{
+ const page=await browser.newPage({viewport:{width:1360,height:820},hasTouch:true})
+ page.setDefaultTimeout(14500)
+ page.on('console',msg=>{if(msg.type()==='error'&&msg.text().includes('Shader Error'))errors.push(msg.text())})
+ page.on('pageerror',err=>errors.push(err.message))
+ // Exercise copy without changing the user's clipboard. Count pending frames across scene changes.
+ await page.addInitScript(()=>{
+   Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.copied=value}})
+   const request=window.requestAnimationFrame.bind(window),cancel=window.cancelAnimationFrame.bind(window)
+   const pending=new Set()
+   window.requestAnimationFrame=cb=>{
+     const id=request(t=>{pending.delete(id);cb(t)})
+     pending.add(id)
+     return id
+   }
+   window.cancelAnimationFrame=id=>{pending.delete(id);cancel(id)}
+   window.pending=pending
+ })
+ const shot=async name=>{await page.waitForTimeout(260);await page.screenshot({path:'.qa/'+name+'.jpg',quality:92,fullPage:true})}
+ const click=sel=>page.locator(sel).click()
+ const mobile=()=>page.setViewportSize({width:390,height:844})
+ const bitmap=async()=>(await page.locator('#art').screenshot({style:'header, #controls {visibility:hidden!important}'})).toString('base64')
+ await page.goto(url)
+ await shot('final-ny')
+ assert.ok(await page.evaluate(()=>window.unfoldStats?.triangles>10000),'3D pipeline')
+ await click('#open')
+ await shot('final-wax')
+ await click('#begin')
+ await page.waitForSelector('.note')
+ await shot('final-city')
+ await click('#replay')
+ await click('#begin')
+ await click('#begin')
+ await click('#read')
+ assert.equal(await page.textContent('dialog p'),sample.message)
+ await click('dialog button')
+ await click('.logo')
+ await click('#next')
+ await shot('final-sf')
+ await click('#next')
+ await shot('final-garden')
+ for(const index of [3,4,5,6,7]){
+   await click('#next')
+   assert.equal(await page.textContent('.picker small'),subtitle(index))
+   await shot('landing-'+index)
+ }
+ await mobile()
+ await shot('final-mobile')
+ await click('#edit')
+ assert.equal(await page.locator('#design option').count(),8)
+ assert.equal(await page.inputValue('#design'),'7')
+ await page.selectOption('#design','0')
+ await page.selectOption('#design','2')
+ await page.selectOption('#palette','2')
+ await page.selectOption('#occasion','1')
+ await page.fill('#to','Zoë · 雪 🌺')
+ await page.fill('#from','José')
+ const message='ありがとう\n<script>alert(0)</script> 💜'
+ await page.fill('#message',message)
+ await click('#save')
+ await page.reload()
+ await click('#edit')
+ await click('#restore')
+ assert.equal(await page.inputValue('#message'),message)
+ await shot('final-studio')
+ await click('#share')
+ const shared=await page.evaluate(()=>window.copied)
+ assert.equal(decode(new URL(shared).hash).to,'Zoë · 雪 🌺')
+ await click('#preview')
+ await click('#audio')
+ assert.equal(await page.getAttribute('#audio','aria-pressed'),'true')
+ await click('#audio')
+ await page.touchscreen.tap(195,412)
+ await page.waitForSelector('.note')
+ await page.touchscreen.tap(182,364)
+ await shot('final-flower')
+ await click('#back')
+ await page.goto(shared)
+ await page.waitForSelector('#begin')
+ assert.equal(await page.locator('#edit,#back').count(),0)
+ await click('#begin')
+ await click('#begin')
+ await click('#read')
+ assert.equal(await page.textContent('dialog p'),message)
+ await click('dialog button')
+ await page.goto(url+'#card=%ZZ')
+ await page.waitForSelector('#sample')
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await click('#sample')
+ await click('#open')
+ await click('#begin')
+ await page.waitForSelector('.note',{timeout:1500})
+ await shot('final-reduced')
+ const original=await bitmap()
+ await page.touchscreen.tap(200,290)
+ const sparked=await bitmap()
+ assert.ok(original!==sparked)
+ await page.mouse.move(175,350)
+ await page.mouse.down()
+ await page.mouse.move(298,355)
+ await page.mouse.up()
+ assert.ok(sparked!==await bitmap())
+ assert.equal(await page.evaluate(()=>window.pending.size),0)
+ // Exercise all eight editions through the studio, preview and recipient route.
+ const recipient='Alexandria Francesca Montgomery-Santiago'
+ const sender='Élodie · 宇宙 · ' + '山'.repeat(25)
+ const greetingText='For my favorite person on our extraordinary anniversary together'
+ for(const index of [0,1,2,3,4,5,6,7]){
+   await click('.logo')
+   await click('#edit')
+   await page.selectOption('#design',String(index))
+   await page.selectOption('#occasion','2')
+   await page.fill('#to',recipient)
+   await page.fill('#from',sender)
+   await page.fill('#message',message)
+   const printed=await bitmap()
+   await page.fill('#greeting',greetingText)
+   assert.ok(printed!==await bitmap())
+   if(index>=5){
+     await click('#save')
+     await page.selectOption('#design','0')
+     await click('#restore')
+     assert.equal(await page.inputValue('#design'),String(index))
+   }
+   await click('#share')
+   const cardURL=await page.evaluate(()=>window.copied)
+   assert.deepEqual(decode(new URL(cardURL).hash),{...sample,to:recipient,from:sender,greeting:greetingText,occasion:2,design:index,message})
+   await click('#preview')
+   await click('#begin')
+   await page.waitForSelector('.note')
+   await page.waitForTimeout(710)
+   const previewImage=await bitmap()
+   await click('#back')
+   assert.equal(await page.inputValue('#greeting'),greetingText)
+   await page.goto(cardURL)
+   await click('#begin')
+   await page.waitForSelector('.note')
+   await page.waitForTimeout(710)
+   assert.equal(await page.locator('#back').count(),0)
+   assert.equal(previewImage===await bitmap(),true,'Preview and delivered art match for '+index)
+   await click('#inspect')
+   assert.notEqual(previewImage===await bitmap(),true,'Magnification')
+   if(index===5){
+     const quiet=await bitmap()
+     await click('#shake')
+     const shaken=await bitmap()
+     assert.ok(quiet!==shaken)
+     await page.touchscreen.tap(195,412)
+     assert.ok(shaken!==await bitmap())
+   }
+   await click('#replay')
+   await click('#begin')
+   await click('#read')
+   assert.equal(await page.textContent('dialog h2'),recipient)
+   assert.equal(await page.textContent('dialog em'),'— '+sender)
+   assert.equal(await page.textContent('dialog .kicker'),greetingText)
+   assert.equal(await page.textContent('dialog p'),message)
+   await click('dialog button')
+   assert.equal(await page.locator('canvas').count(),3)
+ }
+ assert.deepEqual(errors,[])
+ console.log('Passed artwork, touch, studio, Unicode, sharing, replay, motion and animation cleanup checks.')
+}finally{await browser.close()}
