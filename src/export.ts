@@ -2,7 +2,8 @@ import {sample,editions,link} from './card.js'
 import {compose,ratios,size} from './print'
 import {supported,encode} from './mp4'
 import {animated} from './loop'
-import {probe,formats,container,record,checkRecording,type Output} from './film'
+import {probe,formats,container,record,type Output} from './film'
+import {checkRecording,inspectMovie} from './playback'
 
 export function exportsDialog(card:typeof sample,available:boolean,resume:()=>void){
  const dialog=document.createElement('dialog')
@@ -25,6 +26,15 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
    </fieldset>
    <progress max="1" value="0" hidden></progress>
    <div role="status" id="export-status"></div>
+   <div id="verification" hidden>
+     <p id="verify-label">Checking the recording</p>
+     <video playsinline muted disablepictureinpicture aria-labelledby="verify-label"></video>
+     <button id="try-preview" hidden>Play diagnostic preview</button>
+     <div id="diagnostics" hidden>
+       <textarea readonly rows="5" aria-label="Recording diagnostics"></textarea>
+       <button id="copy-report">Copy diagnostics</button>
+     </div>
+   </div>
    <button id="generate" class="primary">Create photo</button>
    <button id="cancel-export" hidden>Cancel export</button>
    <div id="result" hidden>
@@ -47,6 +57,12 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
  const music=el<HTMLInputElement>('#music'),status=el('#export-status'),result=el('#result')
  const action=el('#generate'),cancel=el('#cancel-export'),progress=el<HTMLProgressElement>('progress')
  const download=el<HTMLAnchorElement>('#download'),send=el('#send'),help=el('#link-help')
+ const verification=el('#verification'),preview=el<HTMLVideoElement>('video'),retry=el('#try-preview')
+ const diagnostics=el('#diagnostics'),reportText=el<HTMLTextAreaElement>('textarea'),copy=el('#copy-report')
+ copy.onclick=async()=>{
+   try{await navigator.clipboard.writeText(reportText.value);copy.textContent='Copied'}
+   catch{reportText.focus();reportText.select();copy.textContent='Select and copy above'}
+ }
  const life=new AbortController()
  let task:AbortController,url='',video='',busy=false
  const local=location.protocol==='file:'||['localhost','127.0.0.1','[::1]'].includes(location.hostname)
@@ -61,7 +77,15 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
      help.textContent='Copy the selected link manually.'
    }
  }
+ function releasePreview(){
+   if(preview.hasAttribute('src')){
+     preview.pause();preview.removeAttribute('src');preview.load()
+   }
+   retry.onclick=null;retry.hidden=verification.hidden=diagnostics.hidden=true
+   reportText.value='';copy.textContent='Copy diagnostics'
+ }
  function clear(){
+   releasePreview()
    if(url)URL.revokeObjectURL(url)
    url='';result.hidden=true;send.onclick=null;send.hidden=true;download.onclick=null;download.removeAttribute('href')
  }
@@ -103,6 +127,37 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
  cancel.onclick=()=>task?.abort()
  window.addEventListener('hashchange',close,{signal:life.signal})
  dialog.onclose=()=>{life.abort();task?.abort();clear();dialog.remove();resume()}
+ function offer(blob:Blob){
+   clear()
+   const ext=blob.type.split('/')[1]
+   const name='Unfold-'+editions[card.design].replaceAll(' ','-')+'.'+ext
+   const summary=ext.toUpperCase()+' · '+(blob.size/1e6).toFixed(2)+' MB'
+   url=URL.createObjectURL(blob)
+   download.href=url;download.download=name;download.textContent='Download '+ext.toUpperCase()
+   download.onclick=()=>{status.textContent='Download requested · '+summary}
+   // Keep a single file for repeated shares. Invoke share directly from the
+   // button gesture, without a fetch, re-render or async capability check.
+   if(navigator.share&&navigator.canShare&&window.File){
+     try{
+       const files=[new File([blob],name,{type:blob.type})]
+       if(navigator.canShare({files})){
+         send.hidden=false
+         const current=url
+         send.onclick=async()=>{
+           try{
+             await navigator.share({files})
+             if(current===url)status.textContent='Share sheet closed · '+summary
+           }catch(e){
+             if(current===url)status.textContent=e.name==='AbortError'?'Ready · '+summary:'Sharing unavailable. Use Download instead.'
+           }
+         }
+       }
+     }catch{/* Some browsers reject specific file types even during the check. */}
+   }
+   status.textContent='Ready · '+summary+(send.hidden?' · Use Download to save and share this file.':'')
+   result.hidden=false
+   result.scrollIntoView({block:'nearest'})
+ }
  action.onclick=async()=>{
    if(busy)return
    clear();busy=true
@@ -114,6 +169,18 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
    const withMusic=movie&&!el('#music-row').hidden&&music.checked
    let output:Output,audio:AudioContext
    let percent=-1,offline=false
+   const trace:string[]=[]
+   let recording:Blob
+   function diagnostic(){
+     verification.hidden=diagnostics.hidden=false
+     preview.hidden=retry.hidden=!recording
+     copy.textContent='Copy diagnostics'
+     reportText.value='Unfold · recording check 2\n'+trace.join('\n')
+     reportText.scrollTop=reportText.scrollHeight
+     el('#verify-label').textContent=recording?'Unverified recording · Play once from start to finish to check it.':'Recording unavailable'
+     status.textContent='Recording check failed. Copy the diagnostics for review.'
+     verification.scrollIntoView({block:'nearest'})
+   }
    const report=(fraction:number)=>{
      const next=Math.floor(fraction*100)
      if(next===percent)return
@@ -146,42 +213,44 @@ export function exportsDialog(card:typeof sample,available:boolean,resume:()=>vo
      }else if(movie){
        const mime=withMusic?formats(true).find(m=>container(m)===container(video)):video
        output.draw(0)
-       blob=await record(output.canvas,mime,audio,signal,report,output.draw,bitrate)
+       blob=await record(output.canvas,mime,audio,signal,report,output.draw,bitrate,trace)
        output.dispose();output=undefined
        status.textContent='Checking playback…'
-       await checkRecording(blob,w,h,signal)
+       await inspectMovie(blob,trace,signal)
+       signal.throwIfAborted()
+       recording=blob
+       url=URL.createObjectURL(blob)
+       verification.hidden=preview.hidden=false
+       el('#verify-label').textContent='Checking the opening and ending'
+       verification.scrollIntoView({block:'nearest'})
+       retry.onclick=async()=>{
+         if(busy)return
+         busy=panel.disabled=action.hidden=retry.hidden=true
+         cancel.hidden=false
+         status.textContent='Checking uninterrupted playback…'
+         el('#verify-label').textContent='Diagnostic preview · Unverified'
+         try{
+           await checkRecording(preview,url,w,h,signal,trace,true)
+           signal.throwIfAborted()
+           offer(recording)
+         }catch{
+           preview.pause()
+           if(signal.aborted){clear();status.textContent='Export canceled.'}
+           else diagnostic()
+         }finally{
+           cancel.hidden=true;busy=panel.disabled=action.hidden=false
+         }
+       }
+       await checkRecording(preview,url,w,h,signal,trace)
      }else blob=await animated(output,signal,report)
      signal.throwIfAborted()
-     const ext=blob.type.split('/')[1]
-     const name='Unfold-'+editions[card.design].replaceAll(' ','-')+'.'+ext
-     const summary=ext.toUpperCase()+' · '+(blob.size/1e6).toFixed(2)+' MB'
-     url=URL.createObjectURL(blob)
-     download.href=url;download.download=name;download.textContent='Download '+ext.toUpperCase()
-     download.onclick=()=>{status.textContent='Download requested · '+summary}
-     // Keep a single file for repeated shares. Invoke share directly from the
-     // button gesture, without a fetch, re-render or async capability check.
-     if(navigator.share&&navigator.canShare&&window.File){
-       try{
-         const files=[new File([blob],name,{type:blob.type})]
-         if(navigator.canShare({files})){
-           send.hidden=false
-           const current=url
-           send.onclick=async()=>{
-             try{
-               await navigator.share({files})
-               if(current===url)status.textContent='Share sheet closed · '+summary
-             }catch(e){
-               if(current===url)status.textContent=e.name==='AbortError'?'Ready · '+summary:'Sharing unavailable. Use Download instead.'
-             }
-           }
-         }
-       }catch{/* Some browsers reject specific file types even during the check. */}
-     }
-     status.textContent='Ready · '+summary+(send.hidden?' · Use Download to save and share this file.':'')
-     result.hidden=false
-     result.scrollIntoView({block:'nearest'})
+     offer(blob)
    }catch(error){
-     if(offline&&!signal.aborted){
+     if(signal.aborted)clear()
+     if(trace.length&&!signal.aborted){
+       if(!recording)trace.push('FAIL '+(error.name==='Error'?error.message:'recording finalization'))
+       diagnostic()
+     }else if(offline&&!signal.aborted){
        compat.checked=true
        status.textContent='Frame-by-frame encoding failed. Tap Record to try Compatibility mode at the same resolution.'
      }else status.textContent=signal.aborted?'Export canceled.':error.name==='Error'?error.message:'Could not encode at this quality. Try Standard, GIF or desktop MP4.'

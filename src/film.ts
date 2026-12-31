@@ -10,7 +10,7 @@ export function formats(music:boolean){
  return types.filter(m=>MediaRecorder.isTypeSupported(m)&&document.createElement('video').canPlayType(m))
 }
 export function container(mime:string){return mime.startsWith('video/mp4')?'mp4':'webm'}
-export async function record(canvas:HTMLCanvasElement,mime:string,audio:AudioContext|null,signal:AbortSignal,progress:Progress,draw?:(t:number)=>void,bitrate=5500000){
+export async function record(canvas:HTMLCanvasElement,mime:string,audio:AudioContext|null,signal:AbortSignal,progress:Progress,draw?:(t:number)=>void,bitrate=5500000,trace:string[]=[]){
  const stream=canvas.captureStream(30)
  const duration=draw?22:.65
  const dest=audio?.createMediaStreamDestination()
@@ -23,6 +23,7 @@ export async function record(canvas:HTMLCanvasElement,mime:string,audio:AudioCon
  let recorder:MediaRecorder
  try{
    if(audio&&audio.state!=='running')throw Error('Music could not start. Try recording without music.')
+   trace.push(`request=${mime} ${canvas.width}x${canvas.height} music=${!!audio}`)
    recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:bitrate})
    await new Promise<void>((resolve,reject)=>{
      let tick=0
@@ -35,12 +36,16 @@ export async function record(canvas:HTMLCanvasElement,mime:string,audio:AudioCon
      function fail(error:Error){cleanup();reject(error)}
      function cancel(){fail(new Error('Export canceled.'))}
      function hidden(){if(document.hidden)fail(new Error('Recording paused by the browser. Keep this tab visible and try again.'))}
-     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
+     recorder.ondataavailable=e=>{
+       trace.push('dataavailable '+e.data.size+'B '+(e.data.type||'unknown'))
+       if(e.data.size)chunks.push(e.data)
+     }
      recorder.onerror=()=>fail(Error('Recording failed. Try a different browser or download a photo.'))
-     recorder.onstop=()=>{cleanup();resolve()}
+     // The final dataavailable precedes stop. Assemble only after both.
+     recorder.onstop=()=>{trace.push('stop '+recorder.mimeType);cleanup();resolve()}
      signal.throwIfAborted()
      let started=0
-     recorder.onstart=()=>{started=performance.now()}
+     recorder.onstart=()=>{trace.push('start');started=performance.now()}
      recorder.start()
      signal.addEventListener('abort',cancel)
      document.addEventListener('visibilitychange',hidden)
@@ -67,7 +72,7 @@ export async function record(canvas:HTMLCanvasElement,mime:string,audio:AudioCon
          // Hardware initialization can take longer than a probe on a cold tab.
          if(draw?t>=duration:(started&&performance.now()-started>=duration*1000)||t>=2.6){
            if(draw)draw(duration)
-           recorder.stop();return
+           trace.push('stop requested '+t.toFixed(2)+'s');recorder.stop();return
          }
          if(draw)draw(t)
          else {
@@ -85,9 +90,10 @@ export async function record(canvas:HTMLCanvasElement,mime:string,audio:AudioCon
    const ext=container(mime)
    const blob=new Blob(chunks,{type:'video/'+ext})
    const bytes=new Uint8Array(await blob.slice(0,16).arrayBuffer())
-   const signature=ext==='mp4'?String.fromCharCode(...bytes.slice(4,8))==='ftyp':
-     bytes[0]===26&&bytes[1]===69&&bytes[2]===223&&bytes[3]===163
-   if(!signature||blob.size<512)throw Error('No usable video was returned by the encoder.')
+   const actual=String.fromCharCode(...bytes.slice(4,8))==='ftyp'?'mp4':
+     bytes[0]===26&&bytes[1]===69&&bytes[2]===223&&bytes[3]===163?'webm':'unknown'
+   trace.push(`blob=${blob.size}B ${blob.type} signature=${actual}`)
+   if(actual!==ext||blob.size<512)throw Error('Empty, undersized or mismatched recording.')
    return blob
  }finally{
    if(recorder&&recorder.state!=='inactive')recorder.stop()
@@ -108,40 +114,4 @@ export async function probe(signal:AbortSignal){
    }
  }
  return ''
-}
-
-// Reject recordings with the wrong dimensions or duration, or that cannot
-// decode near the opening and the personalized ending. Never publish a probe.
-export async function checkRecording(blob:Blob,w:number,h:number,signal:AbortSignal){
- const video=document.createElement('video'),url=URL.createObjectURL(blob)
- video.preload='auto';video.muted=true;video.playsInline=true
- try{
-   await new Promise<void>((resolve,reject)=>{
-     let step=0
-     const timer=setTimeout(fail,14000)
-     function done(error?:Error){
-       clearTimeout(timer);signal.removeEventListener('abort',fail)
-       video.onloadedmetadata=video.onseeked=video.onerror=null
-       if(error)reject(error);else resolve()
-     }
-     function fail(){done(Error('The recording could not be verified. Try Standard, a GIF or desktop MP4.'))}
-     signal.addEventListener('abort',fail,{once:true})
-     video.onerror=fail
-     video.onloadedmetadata=()=>{
-       if(video.videoWidth!==w||video.videoHeight!==h)return fail()
-       video.currentTime=.25
-     }
-     video.onseeked=()=>{
-       if(video.readyState<2)return fail()
-       if(step++===0){video.currentTime=21;return}
-       if(!Number.isFinite(video.duration)||video.duration<21.25||video.duration>23.5||
-          Math.abs(video.currentTime-21)>.3)return fail()
-       done()
-     }
-     if(signal.aborted)return fail()
-     video.src=url
-   })
- }finally{
-   video.removeAttribute('src');video.load();URL.revokeObjectURL(url)
- }
 }
