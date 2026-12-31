@@ -1,4 +1,4 @@
-﻿let ctx
+let ctx
 export function enable(){
   if(!window.AudioContext)return false
   ctx??=new AudioContext()
@@ -48,9 +48,13 @@ export function bells(audio,destination){
        tone.frequency.value=440*2**((chord[n]+(j===4?12:0)-69)/12)*harmonic
        level.gain.setValueAtTime(0,start)
        level.gain.linearRampToValueAtTime(.081/harmonic**2,start+.033)
-       level.gain.exponentialRampToValueAtTime(.0001,start+1.95)
+       // Let the last bell ring into the final second, then fade to zero.
+       if(i===chords.length-1&&j===5){
+         level.gain.exponentialRampToValueAtTime(.014/harmonic**2,time+21.5)
+         level.gain.linearRampToValueAtTime(0,time+21.98)
+       }else level.gain.exponentialRampToValueAtTime(.0001,start+1.95)
        tone.connect(level).connect(destination)
-       tone.start(start);tone.stop(start+2)
+       tone.start(start);tone.stop(start+2.05)
      }
    }
  })

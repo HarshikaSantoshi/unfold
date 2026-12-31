@@ -49,7 +49,7 @@ A file address or localhost link only works where the same app address is availa
 
 ## Export media
 
-In the studio choose **Share & download**, select the layout and format, then create the file. After generation, choose **Download** or **Share file** where the operating system supports sharing that file type. Files contain the rendered card and note without application controls. The export uses its own framing, independent of any inspection angle.
+In the studio choose **Share & download**, select the layout and format, then create the file. After generation, tap **Share file** to open the native share sheet when the browser supports the generated file. Choose a destination such as Messages, WhatsApp or AirDrop. Canceling keeps the same file ready. **Download** remains available if file sharing is blocked or unsupported. The receiving application controls recompression, GIF presentation and saving to Photos. Files contain the rendered card and note without application controls. The export uses its own framing, independent of any inspection angle.
 
 **High** is the default. The selector shows the exact dimensions for your layout. Choose Standard for smaller files. Large files need more free memory and temporary disk space, especially for a square PNG.
 
@@ -65,10 +65,10 @@ In the studio choose **Share & download**, select the layout and format, then cr
 | GIF Ultra | 1280 × 720 | 720 × 1280 | 1280 × 1280 |
 
 - PNG preserves the rendered pixels losslessly. The renderer supersamples fine detail where practical. The scene and note share the canvas, so the miniature occupies only part of the selected resolution.
-- For motion, prefer MP4. Videos run about 22 seconds, targeting 30 fps and 5 or 14 Mbps for Standard or High. The browser probes H.264 MP4 first, then VP8 WebM. With compatible WebCodecs, MP4 uses 660 individually timed frames and optional offline AAC bell music. Otherwise recording uses MediaRecorder in real time. Keep the tab visible. Hardware load can reduce real-time frame delivery. Actual bitrate depends on the encoder. WebM support varies across devices and messaging apps.
+- For motion, prefer MP4. Videos run about 22 seconds, targeting 30 fps and 5 or 14 Mbps for Standard or High. The browser probes H.264 MP4 first, then VP8 WebM. With compatible WebCodecs, MP4 uses 660 individually timed frames and optional offline AAC bell music. On iPhone and iPad, **Compatibility mode** defaults to a probed MediaRecorder path. On desktop, choose this option manually if your encoder cannot produce consistently timed frames. Compatibility mode retains the selected resolution and bitrate target, records in real time and checks dimensions, duration and decoding near both ends before offering the file. Keep the tab visible. Hardware load can reduce real-time frame delivery. Actual bitrate depends on the encoder. WebM support varies across devices and messaging apps.
 - GIF is a silent six-second continuous loop with 100 frames. A shared adaptive palette and gentle ordered dithering reduce flicker. GIF has only 255 visible colors here. Expect some grain, banding and loss of fine detail.
 - Ultra PNG and GIF are offered on non-coarse-pointer devices reporting at least 8 GB of memory and four logical processors. Browsers that withhold this information may show only Standard and High. 4K video is unavailable. Export can be canceled. On failure, choose a smaller setting or another browser. No media is uploaded.
-- In a desktop Chrome test, the High landscape Mumbai card produced a 5.21 MB PNG, 35.32 MB MP4 with sound (30 fps, 12.73 Mbps video), and 1.87 MB GIF. Results vary by card, system and browser. Sending files as documents may help avoid messaging-app recompression.
+- In a Windows Chrome test the High Mumbai MP4 with sound measured 35.18 MB, 30 fps and 12.68 Mbps video. The real-time path in the same browser measured 28.88 fps in a phone-sized viewport. Physical Safari encoding and native file delivery still need verification. Sending files as documents may help avoid messaging-app recompression.
 
 A modern browser with WebGL 2 is recommended. Without it a simplified Canvas illustration is shown, with a shorter opening and no 3D file export. Emoji, unusual scripts and fonts depend on the operating system. High-resolution encoding needs memory and can be slow on low-power devices. Test playback and sharing on the intended receiving device.
 
@@ -95,6 +95,20 @@ node tests/profile.mjs dist
 ```
 
 The browser suite intercepts clipboard writes. The sharing check serves the built page from memory at a test origin. Automated viewport and pointer tests do not certify physical device support.
+
+### Mobile export checks
+
+The earlier timestamp check classified any rounding difference as a skipped frame. This did not establish whether Safari dropped frames. The desktop path now checks a 1 ms tolerance per expected sample, preserves order and still requires all 660 frames. Audio and video samples are interleaved for sequential playback. The last bell rings through the ending. The earlier reported playback cutoff could not be reproduced in decoded audio.
+
+The recording path uses [WebKit's MediaRecorder API](https://webkit.org/blog/11353/mediarecorder-api/) with canvas and optional synthesized audio. The [Web Share API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/share) receives one file directly from a user tap. No additional render or upload is required. The studio offers GIF, PNG, interactive links or desktop video if device encoding is unavailable.
+
+For a local routing test set `IOS_ROUTE=1` and `SHARE_TEST=1` in the environment before running `node tests/exports.mjs 70video-mobile-music-ios 71video-mobile-std-ios 72gif-mobile-std-ios 70png-mobile-std-ios`. This changes the reported user agent and stubs the share sheet in Chromium. The recorded media and file-byte checks are real. Use an actual phone for final acceptance.
+
+1. After approval, use a [Vercel Preview](https://vercel.com/docs/deployments/environments) from a non-production branch of the existing linked project. Verify the environment says **Preview**. Do not promote the preview.
+2. Open its unique HTTPS URL in iPhone Safari. Personalize Mumbai, choose **Share & download → Landscape → Video → High**, leave **Compatibility mode** selected and enable bell music. Tap Record and keep Safari visible.
+3. On Ready, tap Share file, cancel, then tap again and select a destination. Play the original download and received copy. Check the sealed envelope, unfolding, motion, personalized ending and music through the last five seconds. Try a portrait video without audio and a GIF. Confirm Download still works if sharing is unavailable.
+
+The mobile changes are in `src/export.ts`, `src/film.ts`, `src/mp4.ts`, `src/sound.js`, `src/style.css`, `src/world.ts`, `src/salute.ts` and `tests/exports.mjs`.
 
 ## Static hosting
 

@@ -105,6 +105,7 @@ export function salute(scene:T.Scene,ring:()=>void){
  launch(293,208,-.55,91,2,0)
  launch(-54,350,-.46,76,0,0)
  function animate(time:number,scale:number,still:boolean){
+   // Shells occupy contiguous, fixed-size blocks. Unused slots cannot contribute.
    points.visible=time>=-1.9
    if(!points.visible)return
    mat.uniforms.now.value=time
@@ -122,6 +123,7 @@ export function salute(scene:T.Scene,ring:()=>void){
      launch((side*=-1)*(80+rand()*216),212+rand()*107,time+.95,117+rand()*73)
      next=time+.54+rand()*.33
    }
+   geo.setDrawRange(0,Math.min(index,count)*141*32)
    for(let i=0;i<count;i++)if(!fired[i]&&time>=shells[i].w){
      fired[i]=1
      if(!still&&time-shells[i].w<.1)ring()

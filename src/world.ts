@@ -105,7 +105,7 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
  let stage:Stage=recipient?'sealed':'open',elapsed=0,raf=0,start=performance.now()
  let yaw=-.26,targetYaw=yaw,tilt=0,targetTilt=0,last=0,avg=16,frames=0
  let drag:{x:number,y:number,a:number,b:number,lastX:number,lastY:number,at:number,moved:boolean}|undefined
- let dirty=true,disposed=false,zoomIn=0,inspecting=false,lastShake=-5
+ let shadowReady=false,dirty=true,disposed=false,zoomIn=0,inspecting=false,lastShake=-5
  const lens=recipient&&!output?explore(canvas,card.design,reduced,()=>{
    dirty=true;draw(performance.now())
  }):null
@@ -120,8 +120,8 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
    cap=Math.min(Math.max(devicePixelRatio,1),width<660?1.85:1.6,Math.sqrt(2200000/(width*height)))
    ratio=output?1:cap
    resolution()
-   if(letter){letter.width=width*ratio;letter.height=height*ratio}
-   draw(performance.now())
+   if(letter&&!output){letter.width=width*ratio;letter.height=height*ratio}
+   if(!output)draw(performance.now())
  }
  function draw(stamp:number,warm=false){
    if(disposed||!width||!height)return
@@ -133,6 +133,7 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
      canvas.style.opacity=extracting?'0':'1'
    }
    if(extracting){
+     if(output&&(letter.width!==width||letter.height!==height)){letter.width=width;letter.height=height}
      const s=letter.width/width*unit,slide=ease((t-1.54)/2.04)
      ctx.resetTransform();ctx.clearRect(0,0,letter.width,letter.height)
      ctx.setTransform(s,0,0,s,letter.width/2,letter.height/2)
@@ -143,6 +144,7 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
      })
      record(stamp,0,0);return
    }
+   if(output&&!warm&&letter.width>1)letter.width=letter.height=1
    const turn=ease((t-3.58)/2.38),fold=ease((t-4.94)/2.92),rise=ease((t-6.72)/2.67)
    const advance=ease((t-8.2)/4.3)
    hinge.rotation.x=-Math.PI*(1-fold)
@@ -212,7 +214,11 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
    plants?.frame(camera)
    rockets?.animate(skyTime,zoom*ratio*camera.zoom,reduced)
    const moving=dirty||stage==='opening'
-   renderer.shadowMap.needsUpdate=moving||!!plants?.changing||!!shaking
+   // Orbit changes the reflection camera, but city shadows live in light
+   // space. Cache the fully unfolded map until another opening.
+   const fixedCity=city&&!output&&stage==='open'&&!warm
+   renderer.shadowMap.needsUpdate=fixedCity?!shadowReady:moving||!!plants?.changing||!!shaking
+   shadowReady=fixedCity
    if(water&&rise>.01){
      book.visible=false
      water.update(renderer,world,camera,focus,skyTime,moving)
@@ -379,6 +385,9 @@ export function scene(host:HTMLCanvasElement,card:typeof sample,mode:string,soun
    canvas.onpointerdown=canvas.onpointermove=canvas.onpointerup=canvas.onpointercancel=null
    water?.dispose();release(world)
    renderer.renderLists.dispose()
-   if(output){renderer.dispose();renderer.forceContextLoss();canvas.width=canvas.height=1}
+   if(output){
+     renderer.dispose();renderer.forceContextLoss()
+     for(const el of [canvas,letter,...images])el.width=el.height=1
+   }
  }}
 }

@@ -1,4 +1,4 @@
-﻿*{box-sizing:border-box}
+*{box-sizing:border-box}
 body{margin:0;--text:#fff4df;--gold:#efc986;--line:#ebc78662;--button:#15192a;color:var(--text);background:radial-gradient(ellipse at 69% 51%,#213c66 0,#102342 29%,#081327 59%,#050b17 89%);font:16px Georgia,serif;min-height:100svh}
 #dust{position:fixed;inset:0;pointer-events:none}
 header,main,.actions,button,.picker,.kicker,#controls{display:flex;align-items:center}
@@ -165,12 +165,11 @@ body.winter{--gold:#dfebff;--line:#adcaef73;background:radial-gradient(ellipse a
 .export legend{font:italic 19px Georgia;padding:0 15px}
 .export label{grid-template-columns:68px 1fr;text-align:left;align-items:center}
 .export select,.export input{color:#452f1d;border-color:#bd995f99}
-.export #music-row{display:flex;justify-content:center}
-.export #music{width:17px;accent-color:#9e522e}
+.export #compat-row:not([hidden]),.export #music-row{display:flex;justify-content:center}
+.export #compat,.export #music{width:17px;accent-color:#9e522e}
 .export p,.export [role=status]{color:#794321;font:14px/1.4 Arial;margin:9px 0;white-space:normal}
 .export progress{accent-color:#9f5025;width:100%}
-.export #generate,.export a{background:#883f22;color:#fff8ea;border:0}
+.export #generate,.export #send,.export a{background:#883f22;color:#fff8ea;border:0}
 .export #result{display:flex;gap:8px;margin-top:12px}
 .export #result>*{display:flex;align-items:center;justify-content:center;padding:0 15px;height:46px;flex:1;border-radius:40px;text-decoration:none}
 @media(max-width:430px){.tools:has(#export){gap:10px;flex-wrap:wrap}#export{font-size:13px}.export{padding:34px 24px}.export h2{font-size:28px}}
-

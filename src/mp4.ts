@@ -23,7 +23,7 @@ function box(name:string,...items:Data[]){
 const full=(name:string,...items:Data[])=>box(name,int(0),...items)
 const matrix=join(int(65536),zero(12),int(65536),zero(12),int(1<<30))
 const descriptor=(tag:number,data:Data)=>join(bytes(tag,data.length),data)
-function track(samples:Data[],offset:number,config:Data,w=0,h=0,keys:number[]=[]){
+function track(samples:Data[],offsets:number[],config:Data,w=0,h=0,keys:number[]=[]){
  const video=!!w,timescale=video?fps:rate,delta=video?1:1024
  const tkhd=box('tkhd',int(7),zero(8),int(video?1:2),int(0),int(seconds*1000),zero(12),short(video?0:256),short(0),matrix,int(w*65536),int(h*65536))
  const mdhd=full('mdhd',zero(8),int(timescale),int(samples.length*delta),short(0x55c4),short(0))
@@ -38,9 +38,9 @@ function track(samples:Data[],offset:number,config:Data,w=0,h=0,keys:number[]=[]
        descriptor(4,join(bytes(64,21,0,24,0),int(192000),int(128000),descriptor(5,config))),
        descriptor(6,bytes(2))))))
  const table=box('stbl',full('stsd',int(1),entry),full('stts',int(1),int(samples.length),int(delta)),
-   full('stsc',int(1),int(1),int(samples.length),int(1)),
+   full('stsc',int(1),int(1),int(1),int(1)),
    full('stsz',int(0),int(samples.length),...samples.map(s=>int(s.length))),
-   full('stco',int(1),int(offset)),video?full('stss',int(keys.length),...keys.map(int)):zero(0))
+   full('stco',int(offsets.length),...offsets.map(int)),video?full('stss',int(keys.length),...keys.map(int)):zero(0))
  return box('trak',tkhd,box('mdia',mdhd,handler,box('minf',header,dinf,table)))
 }
 function copy(chunk:EncodedAudioChunk|EncodedVideoChunk){
@@ -67,7 +67,11 @@ export async function encode(output:Output,bitrate:number,music:boolean,signal:A
  let avc:Data,aac:Data,error:Error
  function check(){signal.throwIfAborted();if(error)throw error}
  const encoder=new VideoEncoder({error:e=>error=e,output:(chunk,meta)=>{
-   if(chunk.timestamp!==Math.round(frames.length*1e6/fps))error=Error('The encoder skipped a frame. Try Standard or another browser.')
+   // A hardware clock may round to a different timebase. Every encoded
+   // sample must still belong to its own consecutive 30 Hz slot.
+   const expected=Math.round(frames.length*1e6/fps)
+   if(Math.abs(chunk.timestamp-expected)>1000||!chunk.byteLength)
+     error=Error('Video timing was inconsistent. Select Compatibility mode to record in real time.')
    if(chunk.type==='key')keys.push(frames.length+1)
    if(meta?.decoderConfig?.description)avc=description(meta.decoderConfig.description)
    frames.push(copy(chunk))
@@ -77,7 +81,7 @@ export async function encode(output:Output,bitrate:number,music:boolean,signal:A
    for(let i=0;i<seconds*fps;i++){
      check()
      draw(i/fps)
-     const frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)})
+     const frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/fps),duration:Math.round((i+1)*1e6/fps)-Math.round(i*1e6/fps)})
      try{encoder.encode(frame,{keyFrame:i%60===0})}finally{frame.close()}
      if(i%3===0)await yieldTask()
      while(encoder.encodeQueueSize>4){check();await yieldTask()}
@@ -105,16 +109,28 @@ export async function encode(output:Output,bitrate:number,music:boolean,signal:A
        while(enc.encodeQueueSize>20){check();await yieldTask()}
      }
      await enc.flush();check()
-     if(!aac||audio.length*1024<buffer.length)throw Error('AAC encoding failed. Try without music.')
+     if(!aac||audio.length*1024<buffer.length||audio.length*1024>buffer.length+4096)throw Error('AAC encoding failed. Try without music.')
    }finally{if(enc.state!=='closed')enc.close()}
  }
  const type=box('ftyp',ascii('isom'),int(512),ascii('isomiso2avc1mp41'))
  const header=full('mvhd',zero(8),int(1000),int(seconds*1000),int(65536),short(256),zero(10),matrix,zero(24),int(3))
- const length=(list:Data[])=>list.reduce((n,s)=>n+s.length,0)
+
+ // Keep AAC near its corresponding video frame so sequential players can
+ // read both tracks with a small buffer. One sample per chunk, no recoding.
+ const vOffsets:number[]=[],aOffsets:number[]=[],payload:Data[]=[]
+ let size=0
+ while(vOffsets.length<frames.length||aOffsets.length<audio.length){
+   const video=aOffsets.length>=audio.length||
+     (vOffsets.length<frames.length&&vOffsets.length*rate<=aOffsets.length*1024*fps)
+   const offsets=video?vOffsets:aOffsets
+   const sample=(video?frames:audio)[offsets.length]
+   offsets.push(size);size+=sample.length;payload.push(sample)
+ }
  function movie(start:number){
-   return box('moov',header,track(frames,start,avc,w,h,keys),music?track(audio,start+length(frames),aac):zero(0))
+   return box('moov',header,track(frames,vOffsets.map(n=>start+n),avc,w,h,keys),
+     music?track(audio,aOffsets.map(n=>start+n),aac):zero(0))
  }
  const offset=type.length+movie(0).length+8
  progress(1)
- return new Blob([type,movie(offset),int(8+length(frames)+length(audio)),ascii('mdat'),...frames,...audio],{type:'video/mp4'})
+ return new Blob([type,movie(offset),int(8+size),ascii('mdat'),...payload],{type:'video/mp4'})
 }
